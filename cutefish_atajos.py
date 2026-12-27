@@ -90,8 +90,18 @@ def combo_text(accelerator):
 RESULT_MESSAGES = {
     "success": "Cambio aplicado.",
     "not-found": "Ese atajo no existe en esta acción.",
-    "non-meta-accelerator-warning": "Ese atajo no usa Super, Ctrl ni Alt, así que no se guardó.",
+    "conflict": "Ese atajo ya lo usa otra acción.",
+    "conflict-can-override": "Ese atajo ya lo usa otra acción.",
+    "key-not-allowed": "Esa tecla no se puede usar como atajo.",
+    "reserved-key-not-allowed": "Esa tecla está reservada por el sistema.",
+    "missing-modifier": "Una letra o número necesita Super, Ctrl o Alt.",
+    "shift-only-not-allowed": "Shift solo no puede ser un atajo.",
+    "maximum-accelerators-reached": "Esta acción ya tiene el máximo de atajos.",
 }
+
+# Cutefish pide confirmar los atajos que no combinan Super y Ctrl: la primera vez avisa
+# y, al repetir la misma petición, se guardan.
+NON_META_WARNING = "non-meta-accelerator-warning"
 
 
 def describe_result(reply):
@@ -126,7 +136,7 @@ class ShortcutsService:
 
     def replace(self, action, old_keysym, old_modifiers, keycode, keysym, modifiers):
         return self._call("replaceAccelerator",
-                          GLib.Variant("(suuuuuu)", (action, old_keysym, old_modifiers, keycode, keysym, modifiers)),
+                          GLib.Variant("(suuuuu)", (action, old_keysym, old_modifiers, keycode, keysym, modifiers)),
                           True)
 
     def remove(self, action, keysym, modifiers):
@@ -275,6 +285,26 @@ class ShortcutsWindow(Gtk.Window):
         self.say(describe_result(reply))
         self.reload()
 
+    def _apply(self, call, *args):
+        """Ejecuta un cambio; si el servicio pide confirmación, la pide y repite la petición."""
+        reply = call(*args)
+        if json.loads(reply or "{}").get("result") == NON_META_WARNING:
+            dialog = Gtk.MessageDialog(
+                transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                buttons=Gtk.ButtonsType.YES_NO,
+                text="Este atajo no combina Super y Ctrl",
+            )
+            dialog.format_secondary_text(
+                "Puede chocar con lo que escriben las aplicaciones. ¿Quieres guardarlo igualmente?"
+            )
+            answer = dialog.run()
+            dialog.destroy()
+            if answer != Gtk.ResponseType.YES:
+                self.say("Cambio cancelado.")
+                return
+            reply = call(*args)
+        self._report(reply)
+
     def change_selected(self):
         action = self.selected_action()
         if action is None:
@@ -286,10 +316,10 @@ class ShortcutsWindow(Gtk.Window):
         current = action["accelerators"]
         if current:
             old = current[0]
-            result = self.service.replace(action["name"], old["keysym"], old["modifiers"], keycode, keysym, modifiers)
+            self._apply(self.service.replace, action["name"], old["keysym"], old["modifiers"],
+                        keycode, keysym, modifiers)
         else:
-            result = self.service.add(action["name"], keycode, keysym, modifiers)
-        self._report(result)
+            self._apply(self.service.add, action["name"], keycode, keysym, modifiers)
 
     def add_selected(self):
         action = self.selected_action()
@@ -299,7 +329,7 @@ class ShortcutsWindow(Gtk.Window):
         if captured is None:
             return
         keycode, keysym, modifiers = captured
-        self._report(self.service.add(action["name"], keycode, keysym, modifiers))
+        self._apply(self.service.add, action["name"], keycode, keysym, modifiers)
 
     def remove_selected(self):
         action = self.selected_action()
