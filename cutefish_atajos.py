@@ -6,6 +6,8 @@ Los cambios se aplican al momento y el servicio los guarda.
 """
 
 import json
+import os
+import re
 
 import gi
 
@@ -74,6 +76,33 @@ ACTION_NAMES = {
     "keyboard-brightness-up": "Subir brillo del teclado",
     "keyboard-brightness-down": "Bajar brillo del teclado",
 }
+
+
+def action_label(action):
+    """Nombre legible de una acción; las apps propias usan el nombre que les diste."""
+    custom = action.get("custom")
+    if custom:
+        return f"App: {custom.get('name') or action['name']}"
+    return ACTION_NAMES.get(action["name"], action["name"])
+
+
+def command_from_desktop_file(path):
+    """Devuelve (nombre, comando) de un archivo .desktop, o (nombre del archivo, ruta) de otro archivo."""
+    name, command = os.path.splitext(os.path.basename(path))[0], path
+    if not path.endswith(".desktop"):
+        return name, command
+    values = {}
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            key, sep, value = line.partition("=")
+            if sep and key in ("Name", "Exec") and key not in values:
+                values[key] = value.strip()
+    if "Name" in values:
+        name = values["Name"]
+    if "Exec" in values:
+        # Field codes such as %U or %f are placeholders for files; a shortcut opens the app alone.
+        command = re.sub(r"\s%[a-zA-Z]", "", values["Exec"]).strip()
+    return name, command
 
 
 def modifier_text(bits):
@@ -148,6 +177,15 @@ class ShortcutsService:
 
     def restore_all(self):
         return self._call("restoreAllDefaults", None, True)
+
+    def set_custom_command(self, name, command):
+        """Crea una app propia; devuelve (ranura, respuesta) para poder asignarle un atajo."""
+        raw = self._call("setCustomCommand", GLib.Variant("(sss)", ("", name, command)), True)
+        reply = json.loads(raw)
+        return reply.get("action"), raw
+
+    def remove_custom_command(self, action):
+        return self._call("removeCustomCommand", GLib.Variant("(s)", (action,)), True)
 
 
 class KeyCaptureDialog(Gtk.Dialog):
@@ -240,6 +278,7 @@ class ShortcutsWindow(Gtk.Window):
             ("Quitar", self.remove_selected),
             ("Restaurar valor por defecto", self.restore_selected),
             ("Restaurar todos", self.restore_all),
+            ("Nueva app…", self.new_custom_app),
         ]:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda _b, h=handler: h())
@@ -264,10 +303,21 @@ class ShortcutsWindow(Gtk.Window):
         for action in self.service.actions():
             name = action["name"]
             self.actions[name] = action
-            label = ACTION_NAMES.get(name, name)
+            label = action_label(action)
             combos = [combo_text(acc) for acc in action["accelerators"]]
             self.store.append([label, ", ".join(combos) or "(sin atajo)", name])
         self.filter.refilter()
+
+    def select_action(self, name):
+        """Selecciona la fila de una acción en la lista, si está visible con el filtro actual."""
+        for row in self.view.get_model():
+            if row[2] == name:
+                self.view.get_selection().select_iter(row.iter)
+                return
+        for row in self.filter:
+            if row[2] == name:
+                self.view.get_selection().select_path(row.path)
+                return
 
     def selected_action(self):
         model, iter_ = self.view.get_selection().get_selected()
@@ -291,25 +341,41 @@ class ShortcutsWindow(Gtk.Window):
         self.say(describe_result(reply))
         self.reload()
 
+    def _ask(self, title, detail):
+        dialog = Gtk.MessageDialog(
+            transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO, text=title,
+        )
+        dialog.format_secondary_text(detail)
+        answer = dialog.run()
+        dialog.destroy()
+        return answer == Gtk.ResponseType.YES
+
     def _apply(self, call, *args):
-        """Ejecuta un cambio; si el servicio pide confirmación, la pide y repite la petición."""
+        """Ejecuta un cambio. Si el servicio pide confirmar (atajo sin Super+Ctrl o atajo de otra
+        acción), pregunta y repite la misma petición, que es como el servicio confirma."""
         reply = call(*args)
-        if json.loads(reply or "{}").get("result") == NON_META_WARNING:
-            dialog = Gtk.MessageDialog(
-                transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
-                buttons=Gtk.ButtonsType.YES_NO,
-                text="Este atajo no combina Super y Ctrl",
-            )
-            dialog.format_secondary_text(
-                "Puede chocar con lo que escriben las aplicaciones. ¿Quieres guardarlo igualmente?"
-            )
-            answer = dialog.run()
-            dialog.destroy()
-            if answer != Gtk.ResponseType.YES:
+        for _ in range(2):
+            result = json.loads(reply or "{}")
+            code = result.get("result")
+            if code == NON_META_WARNING:
+                question = ("Este atajo no combina Super y Ctrl",
+                            "Puede chocar con lo que escriben las aplicaciones. ¿Quieres guardarlo igualmente?")
+            elif code == "conflict-can-override":
+                other = self.label_for(result.get("conflictAction", ""))
+                question = (f"Ese atajo ya lo usa «{other}»",
+                            "¿Quitarlo de allí y asignarlo a esta acción?")
+            else:
+                break
+            if not self._ask(*question):
                 self.say("Cambio cancelado.")
                 return
             reply = call(*args)
         self._report(reply)
+
+    def label_for(self, name):
+        action = self.actions.get(name)
+        return action_label(action) if action else ACTION_NAMES.get(name, name)
 
     def change_selected(self):
         action = self.selected_action()
@@ -337,9 +403,39 @@ class ShortcutsWindow(Gtk.Window):
         keycode, keysym, modifiers = captured
         self._apply(self.service.add, action["name"], keycode, keysym, modifiers)
 
+    def new_custom_app(self):
+        """Elige un programa o un archivo .desktop, le pone nombre y le asigna un atajo."""
+        chooser = Gtk.FileChooserDialog(
+            title="Elige la app o su archivo .desktop", transient_for=self,
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        chooser.add_buttons("Cancelar", Gtk.ResponseType.CANCEL, "Elegir", Gtk.ResponseType.OK)
+        response = chooser.run()
+        path = chooser.get_filename()
+        chooser.destroy()
+        if response != Gtk.ResponseType.OK or not path:
+            return
+        name, command = command_from_desktop_file(path)
+        if not command.strip():
+            self.say("No se pudo leer el comando de esa app.")
+            return
+        slot, raw = self.service.set_custom_command(name, command)
+        if slot is None:
+            self._report(raw)
+            return
+        self.reload()
+        self.select_action(slot)
+        self.say(f"App «{name}» creada. Ahora asígnale un atajo con Cambiar….")
+
     def remove_selected(self):
         action = self.selected_action()
         if action is None:
+            return
+        if action.get("custom"):
+            if not self._ask("¿Quitar esta app propia?",
+                             f"Se borrará «{action_label(action)}» y su atajo."):
+                return
+            self._report(self.service.remove_custom_command(action["name"]))
             return
         if not action["accelerators"]:
             self.say("Esta acción no tiene atajo.")
