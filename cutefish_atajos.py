@@ -184,10 +184,9 @@ class ShortcutsService:
     def restore_all(self):
         return self._call("restoreAllDefaults", None, True)
 
-    def set_custom_command(self, name, command, action=""):
-        """Crea una app propia (action vacío) o cambia una existente (action = su nombre).
-        Devuelve (ranura, respuesta)."""
-        raw = self._call("setCustomCommand", GLib.Variant("(sss)", (action, name, command)), True)
+    def set_custom_command(self, name, command):
+        """Crea una app propia; devuelve (ranura, respuesta) para poder asignarle un atajo."""
+        raw = self._call("setCustomCommand", GLib.Variant("(sss)", ("", name, command)), True)
         reply = json.loads(raw)
         return reply.get("action"), raw
 
@@ -286,7 +285,6 @@ class ShortcutsWindow(Gtk.Window):
             ("Restaurar valor por defecto", self.restore_selected),
             ("Restaurar todos", self.restore_all),
             ("Nueva app…", self.new_custom_app),
-            ("Editar app…", self.edit_custom_app),
         ]:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda _b, h=handler: h())
@@ -411,8 +409,8 @@ class ShortcutsWindow(Gtk.Window):
         keycode, keysym, modifiers = captured
         self._apply(self.service.add, action["name"], keycode, keysym, modifiers)
 
-    def pick_app_file(self):
-        """Abre el selector de programas o archivos .desktop. Devuelve (nombre, comando) o None."""
+    def new_custom_app(self):
+        """Elige un programa o un archivo .desktop, le pone nombre y le asigna un atajo."""
         chooser = Gtk.FileChooserDialog(
             title="Elige la app o su archivo .desktop", transient_for=self,
             action=Gtk.FileChooserAction.OPEN,
@@ -436,19 +434,11 @@ class ShortcutsWindow(Gtk.Window):
         path = chooser.get_filename()
         chooser.destroy()
         if response != Gtk.ResponseType.OK or not path:
-            return None
+            return
         name, command = command_from_desktop_file(path)
         if not command.strip():
             self.say("No se pudo leer el comando de esa app.")
-            return None
-        return name, command
-
-    def new_custom_app(self):
-        """Elige un programa o un archivo .desktop, le pone nombre y le asigna un atajo."""
-        picked = self.pick_app_file()
-        if picked is None:
             return
-        name, command = picked
         slot, raw = self.service.set_custom_command(name, command)
         if slot is None:
             self._report(raw)
@@ -456,26 +446,6 @@ class ShortcutsWindow(Gtk.Window):
         self.reload()
         self.select_action(slot)
         self.say(f"App «{name}» creada. Ahora asígnale un atajo con Cambiar….")
-
-    def edit_custom_app(self):
-        """Cambia el programa o el nombre de una app propia; conserva su atajo."""
-        action = self.selected_action()
-        if action is None:
-            return
-        if not action.get("custom"):
-            self.say("Solo se pueden editar las apps propias.")
-            return
-        picked = self.pick_app_file()
-        if picked is None:
-            return
-        name, command = picked
-        slot, raw = self.service.set_custom_command(name, command, action["name"])
-        if slot is None:
-            self._report(raw)
-            return
-        self.reload()
-        self.select_action(slot)
-        self.say(f"App «{name}» actualizada.")
 
     def remove_selected(self):
         action = self.selected_action()
