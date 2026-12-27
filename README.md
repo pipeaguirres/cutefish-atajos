@@ -42,3 +42,11 @@ python3 cutefish_atajos.py
 ```bash
 rm -rf ~/.local/share/cutefish-atajos ~/.local/share/applications/cutefish-atajos.desktop
 ```
+
+## Seguridad
+
+- La app solo habla con el servicio de atajos de Cutefish (`org.cutefish.Shortcuts1`) en tu sesión.
+- No usa internet, no lee contraseñas, tokens ni claves, y no pide `sudo`.
+- `install.sh` solo escribe en `~/.local/share/`.
+- Solo ejecuta el comando de una app propia cuando pulsas el atajo que le asignaste.
+- Es un proyecto pequeño: puedes leer `cutefish_atajos.py` e `install.sh` antes de instalarlo.
