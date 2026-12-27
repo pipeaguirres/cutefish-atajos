@@ -166,6 +166,11 @@ class KeyCaptureDialog(Gtk.Dialog):
         label = Gtk.Label(label=f"Pulsa la nueva combinación para:\n{action_name}")
         label.set_justify(Gtk.Justification.CENTER)
         box.pack_start(label, True, True, 0)
+        # In the Command convention the Super key reaches applications as Ctrl, so the app cannot
+        # tell them apart; this box says which one the key means.
+        self.super_as_ctrl = Gtk.CheckButton(label="Ctrl es la tecla Super (Command)")
+        self.super_as_ctrl.set_active(True)
+        box.pack_start(self.super_as_ctrl, False, False, 0)
         hint = Gtk.Label(label="Esc cancela")
         hint.get_style_context().add_class("dim-label")
         box.pack_start(hint, False, False, 0)
@@ -183,12 +188,13 @@ class KeyCaptureDialog(Gtk.Dialog):
         if event.state & Gdk.ModifierType.SHIFT_MASK:
             modifiers |= SHIFT
         if event.state & Gdk.ModifierType.CONTROL_MASK:
-            modifiers |= CONTROL
+            modifiers |= META if self.super_as_ctrl.get_active() else CONTROL
         if event.state & Gdk.ModifierType.MOD1_MASK:
             modifiers |= ALT
         if event.state & Gdk.ModifierType.SUPER_MASK:
             modifiers |= META
-        self.captured = (event.hardware_keycode, Gdk.keyval_to_lower(event.keyval), modifiers)
+        # GTK gives X keycodes, which are the Linux (evdev) keycodes plus 8; the service wants evdev.
+        self.captured = (event.hardware_keycode - 8, Gdk.keyval_to_lower(event.keyval), modifiers)
         self.response(Gtk.ResponseType.OK)
         return True
 
