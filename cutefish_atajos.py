@@ -78,6 +78,12 @@ ACTION_NAMES = {
 }
 
 
+APPLICATION_DIRS = [
+    "/usr/share/applications",
+    os.path.expanduser("~/.local/share/applications"),
+]
+
+
 def action_label(action):
     """Nombre legible de una acción; las apps propias usan el nombre que les diste."""
     custom = action.get("custom")
@@ -410,6 +416,20 @@ class ShortcutsWindow(Gtk.Window):
             action=Gtk.FileChooserAction.OPEN,
         )
         chooser.add_buttons("Cancelar", Gtk.ResponseType.CANCEL, "Elegir", Gtk.ResponseType.OK)
+        # Without this the chooser opens in the folder the app was started from, which has no apps.
+        for folder in APPLICATION_DIRS:
+            if os.path.isdir(folder):
+                chooser.add_shortcut_folder(folder)
+        first = next((d for d in APPLICATION_DIRS if os.path.isdir(d)), os.path.expanduser("~"))
+        chooser.set_current_folder(first)
+        desktop_filter = Gtk.FileFilter()
+        desktop_filter.set_name("Aplicaciones (.desktop)")
+        desktop_filter.add_pattern("*.desktop")
+        all_filter = Gtk.FileFilter()
+        all_filter.set_name("Todos los archivos")
+        all_filter.add_pattern("*")
+        chooser.add_filter(desktop_filter)
+        chooser.add_filter(all_filter)
         response = chooser.run()
         path = chooser.get_filename()
         chooser.destroy()
