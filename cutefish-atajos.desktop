@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Atajos de teclado
+Comment=Ver y cambiar los atajos globales de Cutefish
+Exec=python3 %h/proyectos/cutefish-atajos/cutefish_atajos.py
+Icon=preferences-desktop-keyboard
+Categories=Settings;
