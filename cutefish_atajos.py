@@ -482,7 +482,11 @@ class ShortcutsWindow(Gtk.Window):
 
 
 def main():
-    ShortcutsWindow()
+    # The dock matches windows to the launcher by program name, which is the launcher's file name.
+    GLib.set_prgname("cutefish-atajos")
+    GLib.set_application_name("Atajos de teclado")
+    window = ShortcutsWindow()
+    window.set_icon_name("preferences-desktop-keyboard")
     Gtk.main()
 
 

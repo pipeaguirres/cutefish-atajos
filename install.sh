@@ -17,6 +17,7 @@ Name=Atajos de teclado
 Comment=Ver y cambiar los atajos globales de Cutefish
 Exec=/usr/bin/env python3 $app_dir/cutefish_atajos.py
 Icon=preferences-desktop-keyboard
+StartupWMClass=cutefish-atajos
 Categories=Settings;
 DESK
 
